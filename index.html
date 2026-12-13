@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#16100f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Film picker">
+<title>Film picker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700&family=Inter:wght@400;600&display=swap">
+<style>
+:root{--bg:#16100f;--panel:#221a18;--line:#3a2d2a;--ink:#f6eee9;--mute:#b9a9a3;--red:#e2483d;--gold:#f2c14e}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);overflow-x:clip}
+main,header,footer,#setup{max-width:720px;margin:0 auto;padding:0 16px}
+header{padding-top:28px}
+h1{font:700 40px/1.05 Fraunces,Georgia,serif;margin:0 0 6px}
+h2{font:700 26px/1.1 Fraunces,Georgia,serif;margin:0 0 6px}
+h3{font-size:15px;color:var(--mute);font-weight:600;margin:28px 0 10px}
+h4{font-size:14px;margin:18px 0 8px}
+p{margin:0 0 10px}
+.lede{color:var(--mute);margin-bottom:20px}
+.row{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;scrollbar-width:none}
+.wrap{display:flex;flex-wrap:wrap;gap:8px}
+.chip{flex:none;font:600 15px Inter,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:10px 14px;min-height:44px;cursor:pointer}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+#pick{display:block;width:100%;margin:18px 0 8px;padding:20px;font:700 24px Fraunces,Georgia,serif;color:#fff;background:var(--red);border:0;border-radius:16px;cursor:pointer}
+#pick:disabled{opacity:.6}
+#summary,#status{color:var(--mute);font-size:14px;min-height:21px}
+#status{color:var(--gold)}
+details.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;margin:12px 0;padding:0 14px}
+details.panel>summary{padding:14px 0;font-weight:600;cursor:pointer;min-height:44px}
+details.panel[open]{padding-bottom:14px}
+label{display:block;font-size:14px;color:var(--mute);margin:14px 0 6px}
+input{font:16px Inter,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px;width:100%}
+.years{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);gap:8px}
+.years label{margin-top:0}
+.ghost{font:600 15px Inter,sans-serif;background:none;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-height:44px;margin-top:14px;cursor:pointer}
+.pick{display:grid;grid-template-columns:96px minmax(0,1fr);gap:14px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}
+.pick img,.noposter{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:8px;background:var(--line)}
+.pick.main{grid-template-columns:minmax(0,1fr);padding:0;overflow:hidden;border-color:var(--red)}
+.pick.main img{border-radius:0;max-height:58vh;object-position:top}
+.pick.main .info{padding:4px 16px 16px}
+.pick.main h2{font-size:32px}
+.pick:not(.main) h2{font-size:20px}
+.meta{color:var(--mute);font-size:14px}
+.why{color:var(--gold);font-weight:600}
+.on{display:flex;flex-wrap:wrap;gap:6px}
+.on span{font-size:13px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:2px 8px}
+.ov{font-size:15px}
+.links{display:flex;gap:16px;flex-wrap:wrap}
+a{color:var(--ink)}
+.bars{list-style:none;padding:0;margin:0}
+.bars li{display:grid;grid-template-columns:9em minmax(0,1fr);align-items:center;gap:8px;font-size:14px;margin:4px 0}
+.bars i{display:block;height:10px;border-radius:5px;background:var(--red)}
+.small{font-size:13px;color:var(--mute)}
+#sync{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin:14px 0}
+.track{height:8px;background:var(--bg);border-radius:4px;overflow:hidden;margin-top:8px}
+#sync-bar{height:100%;width:0;background:var(--gold);transition:width .2s}
+#setup ol{padding-left:20px}
+#setup li{margin-bottom:14px}
+footer{color:var(--mute);font-size:13px;padding-top:30px;padding-bottom:30px}
+footer img{height:12px;vertical-align:middle}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>What are we watching?</h1>
+  <p class="lede">Pick a mood, tap the button, press play.</p>
+</header>
+
+<section id="setup" hidden>
+  <ol>
+    <li><label for="setup-token">Paste your TMDB API Read Access Token. It stays on this phone.</label>
+      <input id="setup-token" type="password" autocomplete="off" placeholder="eyJhbGciOi…"></li>
+    <li><label for="setup-file">Upload your Letterboxd export zip</label>
+      <input id="setup-file" type="file" accept=".zip,.csv,application/zip"></li>
+  </ol>
+  <p class="small">First import takes a minute or two while every film is matched. After that it's instant.</p>
+</section>
+
+<div id="sync" hidden><p id="sync-msg"></p><div class="track"><div id="sync-bar"></div></div></div>
+
+<main id="main" hidden>
+  <div id="moods" class="row" role="group" aria-label="Mood"></div>
+  <button id="pick" type="button">Pick for me</button>
+  <p id="summary"></p>
+  <p id="status" role="status" aria-live="polite"></p>
+
+  <section id="result"></section>
+
+  <details class="panel">
+    <summary>Filters</summary>
+    <label>Services I have this month</label>
+    <div id="services" class="wrap"></div>
+    <label>Seen before?</label>
+    <div id="seen" class="wrap"></div>
+    <label>Genre (overrides mood genres)</label>
+    <div id="genres" class="wrap"></div>
+    <div class="years">
+      <div><label for="yFrom">From year</label><input id="yFrom" type="number" inputmode="numeric" placeholder="1970"></div>
+      <div><label for="yTo">To year</label><input id="yTo" type="number" inputmode="numeric" placeholder="2026"></div>
+      <div><label for="maxRt">Max minutes</label><input id="maxRt" type="number" inputmode="numeric" placeholder="140"></div>
+    </div>
+    <label>Pick from</label>
+    <div id="sources" class="wrap"></div>
+    <button id="reset" class="ghost" type="button">Reset filters</button>
+  </details>
+
+  <details class="panel">
+    <summary>Your taste, as the picker sees it</summary>
+    <div id="taste"></div>
+  </details>
+
+  <details class="panel">
+    <summary>Settings</summary>
+    <label for="reimport">Upload a newer Letterboxd export. Only new films get matched.</label>
+    <input id="reimport" type="file" accept=".zip,.csv,application/zip">
+    <label for="token">TMDB token</label>
+    <input id="token" type="password" autocomplete="off">
+  </details>
+</main>
+
+<footer>
+  <p>Film data from <a href="https://www.themoviedb.org" target="_blank" rel="noopener">TMDB</a>. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+  <p>Streaming availability by <a href="https://www.justwatch.com" target="_blank" rel="noopener">JustWatch</a>.</p>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js"></script>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

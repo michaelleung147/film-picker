@@ -22,6 +22,17 @@ let cache = store.get('cache', {});
 let providers = store.get('providers', null);
 let profile = null;
 let lastPicks = [];
+let current = null; // { picks, prov, ranked } for swapping in a new film when one is hidden
+
+// Films hidden with "Not tonight" (until 5am tomorrow) or "Never" (until = 0).
+let hidden = store.get('hidden', {});
+for (const id in hidden) if (hidden[id].until && hidden[id].until < Date.now()) delete hidden[id];
+const isHidden = id => !!hidden[id];
+function hide(id, title, never) {
+  const t = new Date(); t.setHours(29, 0, 0, 0); // 5am tomorrow, local time
+  hidden[id] = { t: title, until: never ? 0 : t.getTime() };
+  store.set('hidden', hidden);
+}
 
 const defaults = { token: '', services: C.SERVICES.filter(s => s.on).map(s => s.id), mood: 'any', genres: [], yFrom: null, yTo: null, maxRt: null, seen: 'unseen', src: { watchlist: true, similar: true, discover: true } };
 settings = Object.assign({}, defaults, settings, { src: Object.assign({}, defaults.src, settings.src) });
@@ -200,7 +211,7 @@ async function pick() {
     if (!prov.length) throw new Error('Tick at least one streaming service in Filters.');
     const pr = getProfile();
     const pool = new Map();
-    const add = c => { if (!pool.has(c.id) && C.fits(c, f)) pool.set(c.id, c); };
+    const add = c => { if (!pool.has(c.id) && !isHidden(c.id) && C.fits(c, f)) pool.set(c.id, c); };
     const shown = new Set(lastPicks);
 
     if (f.seen !== 'unseen') {
@@ -236,8 +247,9 @@ async function pick() {
       .map(d => ({ c: d, s: C.score(d, pr) }))
       .sort((a, b) => b.s.total - a.s.total);
     if (!ranked.length) throw new Error('Nothing that fits is on your services right now. Try ticking another service or a different mood.');
-    const picks = C.weightedPick(ranked, 3);
+    const picks = C.weightedPick(ranked, 5);
     lastPicks = picks.map(x => x.c.id);
+    current = { picks, prov, ranked };
     showPicks(picks, prov);
     status.textContent = '';
   } catch (e) {
@@ -261,7 +273,7 @@ function reason(c, s) {
   return 'Well rated, and on one of your services';
 }
 
-function showPicks(picks, prov) {
+function showPicks(picks, prov, scroll) {
   const card = (x, main) => {
     const c = x.c;
     const on = [...new Set(c.streams.filter(p => prov.includes(p)).map(providerName))].filter(Boolean);
@@ -275,11 +287,27 @@ function showPicks(picks, prov) {
         <p class="on">${on.map(n => `<span>${esc(n)}</span>`).join('')}</p>
         ${main && c.ov ? `<p class="ov">${esc(c.ov)}</p>` : ''}
         <p class="links"><a href="https://letterboxd.com/tmdb/${c.id}" target="_blank" rel="noopener">Letterboxd</a>${c.link ? ` <a href="${esc(c.link)}" target="_blank" rel="noopener">Where to watch</a>` : ''}</p>
+        <p class="acts"><button type="button" class="act" data-act="tonight" data-id="${c.id}">Not tonight</button><button type="button" class="act" data-act="never" data-id="${c.id}">Never show</button></p>
       </div></article>`;
   };
   $('#result').innerHTML = card(picks[0], true) + (picks.length > 1 ? `<h3>Or one of these</h3><div class="backups">${picks.slice(1).map(p => card(p, false)).join('')}</div>` : '');
-  $('#result').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  if (scroll !== false) $('#result').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
 }
+
+// Hide a film, then fill its slot with the next best one that isn't already showing.
+$('#result').onclick = e => {
+  const b = e.target.closest('.act'); if (!b || !current) return;
+  const id = +b.dataset.id;
+  const i = current.picks.findIndex(x => x.c.id === id); if (i < 0) return;
+  hide(id, current.picks[i].c.t, b.dataset.act === 'never');
+  const showing = new Set(current.picks.map(x => x.c.id));
+  const next = C.weightedPick(current.ranked.filter(x => !showing.has(x.c.id) && !isHidden(x.c.id)), 1)[0];
+  current.picks.splice(i, 1);
+  if (next) current.picks.splice(i, 0, next);
+  if (!current.picks.length) { $('#result').innerHTML = ''; $('#status').textContent = 'That was the last one. Tap Pick for me for a fresh batch.'; }
+  else showPicks(current.picks, current.prov, false);
+  renderHidden();
+};
 
 // ---------- UI ----------
 function chips(el, items, isOn, onTap) {
@@ -314,7 +342,19 @@ function render() {
     settings.maxRt ? `under ${settings.maxRt} min` : '', settings.seen === 'unseen' ? 'not seen' : settings.seen === 'seen' ? 'rewatch' : ''];
   $('#summary').textContent = `${bits.filter(Boolean).join(', ')}. On ${on.join(', ') || 'no services'}.`;
   renderTaste();
+  renderHidden();
 }
+
+function renderHidden() {
+  const list = Object.entries(hidden).sort((a, b) => (a[1].until || Infinity) - (b[1].until || Infinity));
+  $('#hidden').innerHTML = list.length
+    ? `<ul class="hid">${list.map(([id, h]) => `<li><span>${esc(h.t)} <small>${h.until ? 'not tonight' : 'never'}</small></span><button type="button" class="act" data-id="${esc(id)}">Undo</button></li>`).join('')}</ul>`
+    : '<p class="small">Nothing hidden. Use Not tonight or Never show on a pick.</p>';
+}
+$('#hidden').onclick = e => {
+  const b = e.target.closest('.act'); if (!b) return;
+  delete hidden[b.dataset.id]; store.set('hidden', hidden); renderHidden();
+};
 
 function renderTaste() {
   const pr = getProfile();
@@ -328,6 +368,43 @@ function renderTaste() {
     ${missed.length ? `<details><summary>${missed.length} films not matched</summary><p class="small">${missed.map(f => esc(f.name + (f.year ? ' (' + f.year + ')' : ''))).join(', ')}</p></details>` : ''}`;
 }
 
+// ---------- auto-sync ----------
+// A scheduled GitHub Action copies the public Letterboxd diary RSS into data/diary.json.
+// Merge any entries we haven't applied yet, logged after the last full export.
+async function autoSync() {
+  if (!settings.token || !lib.length) return;
+  let data;
+  try {
+    const r = await fetch('data/diary.json', { cache: 'no-store' });
+    if (!r.ok) return;
+    data = await r.json();
+  } catch { return; }
+  const applied = new Set(store.get('applied', []));
+  const since = (settings.syncedAt || '').slice(0, 10);
+  const fresh = Object.entries(data.entries || {}).filter(([g, e]) => !applied.has(g) && e.d && e.d > since);
+  if (!fresh.length) return;
+  const newIds = [];
+  for (const [g, e] of fresh) {
+    let f = lib.find(x => x.id === e.id) || lib.find(x => C.normTitle(x.name) === C.normTitle(e.t) && x.year === e.y);
+    if (!f) { f = { name: e.t, year: e.y, watched: false, watchlist: false, rating: null, liked: false, rewatch: 0, logs: 0, last: null, id: e.id }; lib.push(f); }
+    f.id = f.id || e.id;
+    f.watched = true; f.watchlist = false; f.logs++;
+    if (e.r != null) f.rating = e.r;
+    if (e.lk) f.liked = true;
+    if (e.rw) f.rewatch++;
+    if (!f.last || e.d > f.last) f.last = e.d;
+    if (!details[f.id]) newIds.push(f.id);
+    applied.add(g);
+  }
+  await runPool([...new Set(newIds)], 4, loadDetails);
+  store.set('lib', lib); store.set('details', details); store.set('recMeta', recMeta); store.set('names', names);
+  store.set('applied', [...applied]);
+  profile = null;
+  render();
+  const n = new Set(fresh.map(([, e]) => e.id)).size;
+  $('#status').textContent = `Synced ${n} new film${n === 1 ? '' : 's'} from your Letterboxd diary.`;
+}
+
 $('#pick').onclick = pick;
 $('#token').onchange = e => { settings.token = e.target.value.trim(); saveSettings(); };
 $('#setup-token').onchange = e => { settings.token = e.target.value.trim(); saveSettings(); };
@@ -337,4 +414,5 @@ $('#reimport').onchange = onFile;
 for (const id of ['yFrom', 'yTo', 'maxRt']) $('#' + id).onchange = e => { settings[id] = parseInt(e.target.value, 10) || null; saveSettings(); render(); };
 $('#reset').onclick = () => { settings = Object.assign({}, defaults, { token: settings.token, services: settings.services }); saveSettings(); render(); };
 render();
+autoSync();
 }

@@ -200,7 +200,7 @@
   // Weighted random choice among the best few, so the top film doesn't win every time.
   function weightedPick(list, n, rand) {
     rand = rand || Math.random;
-    const pool = list.slice(0, 20).map(x => ({ x, w: Math.exp(x.s.total * 8) }));
+    const pool = list.slice(0, 25).map(x => ({ x, w: Math.exp(x.s.total * 8) }));
     const out = [];
     while (out.length < n && pool.length) {
       const sum = pool.reduce((a, b) => a + b.w, 0);

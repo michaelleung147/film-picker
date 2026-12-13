@@ -101,9 +101,14 @@ async function importExport(file) {
     const old = new Map(lib.map(f => [f.name.toLowerCase() + '|' + f.year, f.id]));
     for (const f of fresh) f.id = old.get(f.name.toLowerCase() + '|' + f.year) || null;
     const toMatch = fresh.filter(f => !f.id);
-    await runPool(toMatch, 8, async f => { f.id = await matchFilm(f); }, (d, t) => step(`Matching your films to TMDB: ${d} of ${t}`, d, t));
+    await runPool(toMatch, 6, async f => { f.id = await matchFilm(f); }, (d, t) => step(`Matching your films to TMDB: ${d} of ${t}`, d, t));
+    // Second, slower pass for any that failed on a network hiccup or rate limit.
+    const retry = toMatch.filter(f => !f.id);
+    if (retry.length) await runPool(retry, 2, async f => { f.id = await matchFilm(f); }, (d, t) => step(`Retrying ${t} films that didn't match first time: ${d} of ${t}`, d, t));
     const ids = [...new Set(fresh.filter(f => f.id && !details[f.id]).map(f => f.id))];
-    await runPool(ids, 8, loadDetails, (d, t) => step(`Reading genres, directors and similar films: ${d} of ${t}`, d, t));
+    await runPool(ids, 6, loadDetails, (d, t) => step(`Reading genres, directors and similar films: ${d} of ${t}`, d, t));
+    const missing = ids.filter(id => !details[id]);
+    if (missing.length) await runPool(missing, 2, loadDetails, (d, t) => step(`Retrying ${t} films: ${d} of ${t}`, d, t));
     lib = fresh; profile = null;
     const ok = store.set('lib', lib) && store.set('details', details) && store.set('recMeta', recMeta) && store.set('names', names);
     settings.syncedAt = new Date().toISOString(); saveSettings();
@@ -178,7 +183,7 @@ async function discover(f, prov) {
   const extra = [2, 2 + Math.floor(Math.random() * Math.max(1, pages - 2))].filter((p, i, a) => p <= pages && a.indexOf(p) === i);
   const more = await Promise.all([
     ...extra.map(page => tmdb('/discover/movie', { ...base, sort_by: 'popularity.desc', page })),
-    tmdb('/discover/movie', { ...base, sort_by: 'vote_average.desc', 'vote_count.gte': Math.max(base['vote_count.gte'], 300), page: 1 })
+    tmdb('/discover/movie', { ...base, sort_by: 'vote_average.desc', 'vote_count.gte': mood.vc?.[1] ? base['vote_count.gte'] : Math.max(base['vote_count.gte'], 1500), page: 1 })
   ]);
   return [first, ...more].flatMap(r => r.results || []).map(x => ({
     id: x.id, t: x.title, y: yearOf(x.release_date), g: x.genre_ids || [], v: x.vote_average, vc: x.vote_count, po: x.poster_path, src: 'discover'
@@ -208,10 +213,11 @@ async function pick() {
         const d = details[x.id]; add({ id: x.id, t: d.t, y: d.y, g: d.g, v: d.v, vc: d.vc, rt: d.rt, po: d.po, src: 'watchlist' });
       }
       if (f.src.similar) for (const id in pr.R) {
-        const m = recMeta[id]; if (!m || pr.seen.has(+id)) continue;
-        add({ id: +id, t: m[0], y: m[1], g: m[2], v: m[3], vc: m[4], po: m[5], src: 'similar' });
+        const m = recMeta[id]; if (!m) continue;
+        const c = { id: +id, t: m[0], y: m[1], g: m[2], v: m[3], vc: m[4], po: m[5], src: 'similar' };
+        if (!C.isSeen(c, pr)) add(c);
       }
-      if (f.src.discover) for (const c of await discover(f, prov)) if (!pr.seen.has(c.id)) add(c);
+      if (f.src.discover) for (const c of await discover(f, prov)) if (!C.isSeen(c, pr)) add(c);
     }
     if (!pool.size) throw new Error('Nothing fits those filters. Try a wider year range or another mood.');
 
@@ -224,6 +230,7 @@ async function pick() {
     trimCache();
     ranked = full.filter(Boolean)
       .filter(d => d.streams.some(p => prov.includes(p)))
+      .filter(d => f.seen !== 'unseen' || !C.isSeen(d, pr))
       .map(d => ({ ...d, src: pool.get(d.id).src }))
       .filter(d => C.fits(d, f))
       .map(d => ({ c: d, s: C.score(d, pr) }))

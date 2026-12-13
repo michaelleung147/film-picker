@@ -11,7 +11,7 @@
   // Each mood is a set of filters. g = any of these genres, ng = none of these,
   // vc = [min, max] vote count (a rough popularity proxy), rt = [min, max] runtime.
   const MOODS = [
-    { id: 'any', name: 'Anything good' },
+    { id: 'any', name: 'Anything good', ng: [99] },
     { id: 'indie', name: 'Small indie', g: [18, 35, 10749], ng: [28, 12, 878, 14, 16, 10751, 10752], vc: [40, 2500] },
     { id: 'action', name: 'Brainless action', g: [28], ng: [99, 36], vc: [400, null], rt: [null, 130] },
     { id: 'comfort', name: 'Comfort watch', g: [35, 10749, 10751, 16], ng: [27, 53, 10752, 80] },
@@ -122,8 +122,10 @@
   // details[id] = { t, y, g:[genre], k:[keyword], d:[director], c:[cast], recs:[id] }
   function buildProfile(lib, details, today) {
     const G = {}, GC = {}, K = {}, KC = {}, P = {}, PC = {}, R = {}, RS = {}, Y = {};
-    const seen = new Set();
+    const seen = new Set(), seenT = new Set();
     for (const f of lib) {
+      // Title+year backup, so a film that failed to match to TMDB still counts as seen.
+      if (f.watched) seenT.add(normTitle(f.name) + '|' + (f.year || ''));
       if (!f.watched || !f.id) continue;
       seen.add(f.id);
       const d = details[f.id];
@@ -150,7 +152,7 @@
     // Era taste: how many of his films came out within 5 years of a given year.
     const E = {};
     for (let y = 1900; y <= 2040; y++) { let n = 0; for (let d = -5; d <= 5; d++) n += Y[y + d] || 0; E[y] = n; }
-    return { E: normalise(E), G: normalise(G), GC, K: normalise(K), P: normalise(P), PC, R: normalise(R), RS, seen };
+    return { E: normalise(E), G: normalise(G), GC, K: normalise(K), P: normalise(P), PC, R: normalise(R), RS, seen, seenT };
   }
 
   // c = { id, g, v, vc, k?, p? }. Returns 0..1-ish plus the parts, for the reason line.
@@ -233,6 +235,12 @@
     return best;
   }
 
-  const api = { GENRES, normTitle, bestMatch, MOODS, SERVICES, parseCSV, csvObjects, pickFile, buildLibrary, weight, buildProfile, score, fits, runtimeBounds, weightedPick };
+  function isSeen(c, pr) {
+    if (pr.seen.has(c.id)) return true;
+    const t = normTitle(c.t);
+    return [c.y, c.y - 1, c.y + 1, ''].some(y => pr.seenT.has(t + '|' + (y || '')));
+  }
+
+  const api = { GENRES, normTitle, bestMatch, isSeen, MOODS, SERVICES, parseCSV, csvObjects, pickFile, buildLibrary, weight, buildProfile, score, fits, runtimeBounds, weightedPick };
   if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(this);

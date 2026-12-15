@@ -34,7 +34,7 @@ function hide(id, title, never) {
   store.set('hidden', hidden);
 }
 
-const defaults = { token: '', services: C.SERVICES.filter(s => s.on).map(s => s.id), mood: 'any', genres: [], yFrom: null, yTo: null, maxRt: null, seen: 'unseen', src: { watchlist: true, similar: true, discover: true } };
+const defaults = { minV: null, token: '', services: C.SERVICES.filter(s => s.on).map(s => s.id), mood: 'any', genres: [], yFrom: null, yTo: null, maxRt: null, seen: 'unseen', src: { watchlist: true, similar: true, discover: true } };
 settings = Object.assign({}, defaults, settings, { src: Object.assign({}, defaults.src, settings.src) });
 const saveSettings = () => store.set('settings', settings);
 
@@ -188,7 +188,7 @@ async function discover(f, prov) {
     with_companies: mood.co ? C.INDIE_STUDIOS.join('|') : '',
     'primary_release_date.gte': f.yFrom ? f.yFrom + '-01-01' : '', 'primary_release_date.lte': f.yTo ? f.yTo + '-12-31' : '',
     'with_runtime.gte': Math.max(lo || 0, 70), 'with_runtime.lte': hi || '',
-    'vote_count.gte': Math.max(mood.vc?.[0] ?? 0, mood.co ? 30 : 60), 'vote_count.lte': mood.vc?.[1] ?? '', 'vote_average.gte': mood.vmin ?? ''
+    'vote_count.gte': Math.max(mood.vc?.[0] ?? 0, mood.co ? 30 : 60), 'vote_count.lte': mood.vc?.[1] ?? '', 'vote_average.gte': Math.max(mood.vmin || 0, settings.minV || 0) || ''
   };
   const first = await tmdb('/discover/movie', { ...base, sort_by: 'popularity.desc', page: 1 });
   const pages = Math.min(first.total_pages || 1, 15);
@@ -364,6 +364,7 @@ function render() {
   chips($('#services'), C.SERVICES.map(s => [s.id, s.name]), id => settings.services.includes(id), id => {
     settings.services = settings.services.includes(id) ? settings.services.filter(s => s !== id) : [...settings.services, id]; saveSettings();
   });
+  chips($('#minV'), [['', 'Any'], ['6', '6+'], ['6.5', '6.5+'], ['7', '7+'], ['7.5', '7.5+'], ['8', '8+']], id => String(settings.minV || '') === id, id => { settings.minV = id ? +id : null; saveSettings(); });
   chips($('#seen'), [['unseen', 'Not seen'], ['seen', 'Seen (rewatch)'], ['any', 'Either']], id => settings.seen === id, id => { settings.seen = id; saveSettings(); });
   chips($('#sources'), [['watchlist', 'My watchlist'], ['similar', 'Like films I loved'], ['discover', 'Anything that fits']], id => settings.src[id], id => { settings.src[id] = !settings.src[id]; saveSettings(); });
   $('#yFrom').value = settings.yFrom || '';
@@ -374,7 +375,7 @@ function render() {
   const mood = C.MOODS.find(m => m.id === settings.mood)?.name;
   const bits = [settings.genres.length ? settings.genres.map(g => C.GENRES[g]).join(' or ') : mood,
     settings.yFrom || settings.yTo ? `${settings.yFrom || '…'}–${settings.yTo || 'now'}` : '',
-    settings.maxRt ? `under ${settings.maxRt} min` : '', settings.seen === 'unseen' ? 'not seen' : settings.seen === 'seen' ? 'rewatch' : ''];
+    settings.maxRt ? `under ${settings.maxRt} min` : '', settings.minV ? `rated ${settings.minV}+` : '', settings.seen === 'unseen' ? 'not seen' : settings.seen === 'seen' ? 'rewatch' : ''];
   $('#summary').textContent = `${bits.filter(Boolean).join(', ')}. On ${on.join(', ') || 'no services'}.`;
   renderTaste();
   renderHidden();
@@ -468,7 +469,7 @@ const onFile = e => { const file = e.target.files[0]; if (!file) return; if (!se
 $('#setup-file').onchange = onFile;
 $('#reimport').onchange = onFile;
 for (const id of ['yFrom', 'yTo', 'maxRt']) $('#' + id).onchange = e => { settings[id] = parseInt(e.target.value, 10) || null; saveSettings(); render(); };
-$('#reset').onclick = () => { settings = Object.assign({}, defaults, { token: settings.token, services: settings.services }); saveSettings(); render(); };
+$('#reset').onclick = () => { settings = Object.assign({}, defaults, { token: settings.token, services: settings.services, src: { ...defaults.src } }); saveSettings(); render(); };
 render();
 autoSync();
 }

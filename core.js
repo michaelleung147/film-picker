@@ -213,6 +213,7 @@
       if (mood.vc[1] != null && c.vc > mood.vc[1]) return false;
     }
     if (mood.vmin && c.v != null && c.v < mood.vmin) return false;
+    if (f.minV && c.v != null && c.v < f.minV) return false;
     if (mood.co && c.co && !c.co.some(x => INDIE_STUDIOS.includes(x))) return false;
     if (c.rt) {
       const [lo, hi] = runtimeBounds(f);

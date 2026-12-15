@@ -16,5 +16,5 @@ jobs:
           if [ -n "$(git status --porcelain data)" ]; then
             git config user.name "film-picker-sync"
             git config user.email "github-actions[bot]@users.noreply.github.com"
-            git add data && git commit -m "Sync Letterboxd diary" && git push
+            git add data && git commit -m "Sync Letterboxd diary" && git pull --rebase && git push
           fi

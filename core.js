@@ -273,6 +273,20 @@
     return [c.y, c.y - 1, c.y + 1, ''].some(y => pr.seenT.has(t + '|' + (y || '')));
   }
 
-  const api = { INDIE_STUDIOS, INDIE_SEEDS, GENRES, normTitle, bestMatch, isSeen, MOODS, SERVICES, parseCSV, csvObjects, pickFile, buildLibrary, weight, buildProfile, score, fits, runtimeBounds, weightedPick };
+  // Merge two hidden-film maps. Each entry carries `at` (when it was last changed);
+  // the newer one wins, and `del` marks an undo so it isn't brought back by another device.
+  function mergeHidden(a, b, now) {
+    const out = {};
+    for (const id of new Set([...Object.keys(a || {}), ...Object.keys(b || {})])) {
+      const x = (a || {})[id], y = (b || {})[id];
+      const w = !x ? y : !y ? x : ((y.at || 0) > (x.at || 0) ? y : x);
+      if (w.del && now - (w.at || 0) > 30 * 864e5) continue;      // old undo markers
+      if (!w.del && w.until && w.until < now) continue;            // expired "not tonight"
+      out[id] = w;
+    }
+    return out;
+  }
+
+  const api = { mergeHidden, INDIE_STUDIOS, INDIE_SEEDS, GENRES, normTitle, bestMatch, isSeen, MOODS, SERVICES, parseCSV, csvObjects, pickFile, buildLibrary, weight, buildProfile, score, fits, runtimeBounds, weightedPick };
   if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(this);

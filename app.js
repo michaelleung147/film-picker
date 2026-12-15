@@ -25,13 +25,54 @@ let lastPicks = [];
 let current = null; // { picks, prov, ranked } for swapping in a new film when one is hidden
 
 // Films hidden with "Not tonight" (until 5am tomorrow) or "Never" (until = 0).
-let hidden = store.get('hidden', {});
-for (const id in hidden) if (hidden[id].until && hidden[id].until < Date.now()) delete hidden[id];
-const isHidden = id => !!hidden[id];
+let hidden = C.mergeHidden(store.get('hidden', {}), {}, Date.now());
+const isHidden = id => { const h = hidden[id]; return !!h && !h.del && (!h.until || h.until > Date.now()); };
 function hide(id, title, never) {
   const t = new Date(); t.setHours(29, 0, 0, 0); // 5am tomorrow, local time
-  hidden[id] = { t: title, until: never ? 0 : t.getTime() };
+  hidden[id] = { t: title, until: never ? 0 : t.getTime(), at: Date.now() };
   store.set('hidden', hidden);
+  syncHidden();
+}
+
+// ---------- hidden-film sync through the GitHub repo ----------
+// With a GitHub token saved in Settings, hidden films are kept in data/hidden.json in
+// the repo, so every device sees the same list.
+const GH = (() => {
+  const owner = location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] : 'michaelleung147';
+  const repo = location.hostname.endsWith('.github.io') && location.pathname.split('/')[1] || 'film-picker';
+  return `https://api.github.com/repos/${owner}/${repo}/contents/data/hidden.json`;
+})();
+const b64 = { enc: s => btoa(unescape(encodeURIComponent(s))), dec: s => decodeURIComponent(escape(atob(s.replace(/\s/g, '')))) };
+async function gh(method, body) {
+  const r = await fetch(GH, { method, cache: 'no-store', headers: { Authorization: 'Bearer ' + settings.ghToken, Accept: 'application/vnd.github+json', ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 404 && method === 'GET') return null;
+  if (r.status === 401 || r.status === 403) throw new Error('GitHub refused the token. Check it in Settings.');
+  if (!r.ok) { const e = new Error('GitHub error ' + r.status); e.status = r.status; throw e; }
+  return r.json();
+}
+let syncTimer = null, syncing = false;
+function syncHidden() { clearTimeout(syncTimer); syncTimer = setTimeout(doSyncHidden, 800); }
+async function doSyncHidden(attempt = 0) {
+  if (!settings.ghToken || syncing) return;
+  syncing = true;
+  const note = $('#gh-status');
+  try {
+    const file = await gh('GET');
+    const remote = file ? JSON.parse(b64.dec(file.content)) : {};
+    const merged = C.mergeHidden(hidden, remote, Date.now());
+    if (JSON.stringify(merged) !== JSON.stringify(remote)) {
+      await gh('PUT', { message: 'Update hidden films', content: b64.enc(JSON.stringify(merged, null, 1)), ...(file ? { sha: file.sha } : {}) });
+    }
+    hidden = merged; store.set('hidden', hidden);
+    if (note) note.textContent = 'Hidden films synced ' + new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + '.';
+    renderHidden();
+  } catch (e) {
+    syncing = false;
+    if ((e.status === 409 || e.status === 422) && attempt < 2) return doSyncHidden(attempt + 1); // someone else wrote first
+    if (note) note.textContent = e.message;
+    return;
+  }
+  syncing = false;
 }
 
 const defaults = { minV: null, token: '', services: C.SERVICES.filter(s => s.on).map(s => s.id), mood: 'any', genres: [], yFrom: null, yTo: null, maxRt: null, seen: 'unseen', src: { watchlist: true, similar: true, discover: true } };
@@ -355,6 +396,7 @@ function render() {
   $('#setup').hidden = !!ready;
   $('#main').hidden = !ready;
   $('#token').value = settings.token || '';
+  $('#ghToken').value = settings.ghToken || '';
   if (!ready) return;
 
   chips($('#moods'), C.MOODS.map(m => [m.id, m.name]), id => settings.mood === id, id => { settings.mood = id; settings.genres = []; saveSettings(); });
@@ -382,14 +424,15 @@ function render() {
 }
 
 function renderHidden() {
-  const list = Object.entries(hidden).sort((a, b) => (a[1].until || Infinity) - (b[1].until || Infinity));
+  const list = Object.entries(hidden).filter(([id]) => isHidden(id)).sort((a, b) => (a[1].until || Infinity) - (b[1].until || Infinity));
   $('#hidden').innerHTML = list.length
     ? `<ul class="hid">${list.map(([id, h]) => `<li><span>${esc(h.t)} <small>${h.until ? 'not tonight' : 'never'}</small></span><button type="button" class="act" data-id="${esc(id)}">Undo</button></li>`).join('')}</ul>`
     : '<p class="small">Nothing hidden. Use Not tonight or Never show on a pick.</p>';
 }
 $('#hidden').onclick = e => {
   const b = e.target.closest('.act'); if (!b) return;
-  delete hidden[b.dataset.id]; store.set('hidden', hidden); renderHidden();
+  hidden[b.dataset.id] = { ...hidden[b.dataset.id], del: true, at: Date.now() };
+  store.set('hidden', hidden); renderHidden(); syncHidden();
 };
 
 function renderTaste() {
@@ -463,6 +506,7 @@ for (const row of document.querySelectorAll('.row')) {
 }
 
 $('#pick').onclick = pick;
+$('#ghToken').onchange = e => { settings.ghToken = e.target.value.trim(); saveSettings(); $('#gh-status').textContent = settings.ghToken ? 'Checking…' : 'Not syncing.'; doSyncHidden(); };
 $('#token').onchange = e => { settings.token = e.target.value.trim(); saveSettings(); };
 $('#setup-token').onchange = e => { settings.token = e.target.value.trim(); saveSettings(); };
 const onFile = e => { const file = e.target.files[0]; if (!file) return; if (!settings.token) { $('#sync').hidden = false; $('#sync-msg').textContent = 'Paste your TMDB token first.'; return; } profile = null; importExport(file); e.target.value = ''; };
@@ -472,4 +516,5 @@ for (const id of ['yFrom', 'yTo', 'maxRt']) $('#' + id).onchange = e => { settin
 $('#reset').onclick = () => { settings = Object.assign({}, defaults, { token: settings.token, services: settings.services, src: { ...defaults.src } }); saveSettings(); render(); };
 render();
 autoSync();
+doSyncHidden();
 }

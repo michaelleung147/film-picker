@@ -33,6 +33,7 @@
     { id: 'prime', name: 'Prime Video', re: /^amazon prime video/i, on: true },
     { id: 'netflix', name: 'Netflix', re: /^netflix/i, on: false },
     { id: 'paramount', name: 'Paramount+', re: /^paramount ?(\+|plus)/i, on: false },
+    { id: 'mubi', name: 'MUBI', re: /^mubi/i, on: false },
     { id: 'hbo', name: 'HBO Max', re: /^(hbo )?max$|^hbo max/i, on: false },
     { id: 'channel4', name: 'Channel 4', re: /^channel 4/i, on: false },
     { id: 'itvx', name: 'ITVX', re: /^itvx/i, on: false }

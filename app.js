@@ -440,6 +440,27 @@ async function autoSync() {
   $('#status').textContent = `Synced ${n} new film${n === 1 ? '' : 's'} from your Letterboxd diary.`;
 }
 
+// Desktop: drag the mood row with the mouse, and let the scroll wheel move it sideways.
+for (const row of document.querySelectorAll('.row')) {
+  let down = null, moved = false;
+  row.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    down = { x: e.clientX, left: row.scrollLeft }; moved = false;
+  });
+  window.addEventListener('pointermove', e => {
+    if (!down) return;
+    const dx = e.clientX - down.x;
+    if (Math.abs(dx) > 4) { moved = true; row.classList.add('dragging'); }
+    if (moved) row.scrollLeft = down.left - dx;
+  });
+  window.addEventListener('pointerup', () => { down = null; row.classList.remove('dragging'); });
+  // A drag shouldn't also count as tapping the chip it ended on.
+  row.addEventListener('click', e => { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
+  row.addEventListener('wheel', e => {
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && row.scrollWidth > row.clientWidth) { row.scrollLeft += e.deltaY; e.preventDefault(); }
+  }, { passive: false });
+}
+
 $('#pick').onclick = pick;
 $('#token').onchange = e => { settings.token = e.target.value.trim(); saveSettings(); };
 $('#setup-token').onchange = e => { settings.token = e.target.value.trim(); saveSettings(); };

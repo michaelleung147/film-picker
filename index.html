@@ -22,6 +22,7 @@ h4{font-size:14px;margin:18px 0 8px}
 p{margin:0 0 10px}
 .lede{color:var(--mute);margin-bottom:20px}
 .row{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;scrollbar-width:none}
+@media (pointer:fine){.row{cursor:grab}.row.dragging{cursor:grabbing;user-select:none}.row.dragging .chip{cursor:grabbing}}
 .wrap{display:flex;flex-wrap:wrap;gap:8px}
 .chip{flex:none;font:600 15px Inter,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:10px 14px;min-height:44px;cursor:pointer}
 .chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}

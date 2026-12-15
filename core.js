@@ -12,7 +12,8 @@
   // vc = [min, max] vote count (a rough popularity proxy), rt = [min, max] runtime.
   const MOODS = [
     { id: 'any', name: 'Anything good', ng: [99] },
-    { id: 'indie', name: 'Small indie', g: [18, 35, 10749], ng: [28, 12, 878, 14, 16, 10751, 10752], vc: [40, 2500] },
+    // Indie = made or released by an arthouse/indie studio (see INDIE_STUDIOS), not a vote count.
+    { id: 'indie', name: 'Small indie', co: true, ng: [16, 10751, 10752, 99], vc: [30, null] },
     { id: 'action', name: 'Brainless action', g: [28], ng: [99, 36], vc: [400, null], rt: [null, 130] },
     { id: 'comfort', name: 'Comfort watch', g: [35, 10749, 10751, 16], ng: [27, 53, 10752, 80] },
     { id: 'tense', name: 'Edge of my seat', g: [53, 80, 9648], ng: [16, 10751] },
@@ -36,6 +37,34 @@
     { id: 'channel4', name: 'Channel 4', re: /^channel 4/i, on: false },
     { id: 'itvx', name: 'ITVX', re: /^itvx/i, on: false }
   ];
+
+  // TMDB company ids for indie and arthouse studios and distributors.
+  const INDIE_STUDIOS = [
+    41077, 293354, // A24 (US, UK)
+    90733,         // Neon
+    6705,          // Film4
+    7281,          // BFI
+    288,           // BBC Film
+    204957,        // MUBI
+    43, 127929,    // (Fox) Searchlight
+    10146,         // Focus Features
+    58,            // Sony Pictures Classics
+    13184,         // Annapurna Pictures
+    307,           // IFC Films
+    1030,          // Magnolia Pictures
+    3353,          // Element Pictures
+    20277,         // Protagonist Pictures
+    12180,         // Warp Films
+    1422,          // Killer Films
+    4748,          // Oscilloscope
+    911,           // Roadside Attractions
+    167986,        // Bleecker Street
+    11486, 52005   // Picturehouse
+  ];
+
+  // Films Mike named as the kind of indie he likes. Their directors and similar
+  // films get a boost in the indie mood.
+  const INDIE_SEEDS = [443463, 502422, 398181]; // Leave No Trace, Thunder Road, You Were Never Really Here
 
   function parseCSV(text) {
     const rows = []; let row = []; let cell = ''; let q = false;
@@ -183,6 +212,7 @@
       if (mood.vc[1] != null && c.vc > mood.vc[1]) return false;
     }
     if (mood.vmin && c.v != null && c.v < mood.vmin) return false;
+    if (mood.co && c.co && !c.co.some(x => INDIE_STUDIOS.includes(x))) return false;
     if (c.rt) {
       const [lo, hi] = runtimeBounds(f);
       if (c.rt < Math.max(lo || 0, 70) || (hi && c.rt > hi)) return false;
@@ -241,6 +271,6 @@
     return [c.y, c.y - 1, c.y + 1, ''].some(y => pr.seenT.has(t + '|' + (y || '')));
   }
 
-  const api = { GENRES, normTitle, bestMatch, isSeen, MOODS, SERVICES, parseCSV, csvObjects, pickFile, buildLibrary, weight, buildProfile, score, fits, runtimeBounds, weightedPick };
+  const api = { INDIE_STUDIOS, INDIE_SEEDS, GENRES, normTitle, bestMatch, isSeen, MOODS, SERVICES, parseCSV, csvObjects, pickFile, buildLibrary, weight, buildProfile, score, fits, runtimeBounds, weightedPick };
   if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(this);

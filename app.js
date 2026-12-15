@@ -151,7 +151,7 @@ function providerName(pid) {
 // ---------- candidates ----------
 async function candDetails(id) {
   const c = cache[id];
-  if (c && Date.now() - c.at < 3 * DAY) return c;
+  if (c && c.co && Date.now() - c.at < 3 * DAY) return c;
   const d = await tmdb('/movie/' + id, { append_to_response: 'keywords,credits,watch/providers' });
   const gb = d['watch/providers']?.results?.GB || {};
   const streams = [...(gb.flatrate || []), ...(gb.free || []), ...(gb.ads || [])].map(x => x.provider_id);
@@ -162,7 +162,7 @@ async function candDetails(id) {
     at: Date.now(), id, t: d.title, y: yearOf(d.release_date), g: (d.genres || []).map(x => x.id),
     k: (d.keywords?.keywords || []).slice(0, 20).map(x => x.id), d: dirs.map(x => x.id), p: [...dirs, ...cast].map(x => x.id),
     rt: d.runtime || null, v: +(d.vote_average || 0).toFixed(1), vc: d.vote_count || 0, po: d.poster_path || '',
-    ov: (d.overview || '').slice(0, 400), streams, link: gb.link || ''
+    ov: (d.overview || '').slice(0, 400), streams, link: gb.link || '', co: (d.production_companies || []).map(x => x.id)
   };
   return out;
 }
@@ -185,19 +185,20 @@ async function discover(f, prov) {
   const base = {
     watch_region: 'GB', with_watch_providers: prov.join('|'), with_watch_monetization_types: 'flatrate|free|ads',
     with_genres: want.join('|'), without_genres: [...ban, 10770].join(','), include_adult: false,
+    with_companies: mood.co ? C.INDIE_STUDIOS.join('|') : '',
     'primary_release_date.gte': f.yFrom ? f.yFrom + '-01-01' : '', 'primary_release_date.lte': f.yTo ? f.yTo + '-12-31' : '',
     'with_runtime.gte': Math.max(lo || 0, 70), 'with_runtime.lte': hi || '',
-    'vote_count.gte': Math.max(mood.vc?.[0] ?? 0, 60), 'vote_count.lte': mood.vc?.[1] ?? '', 'vote_average.gte': mood.vmin ?? ''
+    'vote_count.gte': Math.max(mood.vc?.[0] ?? 0, mood.co ? 30 : 60), 'vote_count.lte': mood.vc?.[1] ?? '', 'vote_average.gte': mood.vmin ?? ''
   };
   const first = await tmdb('/discover/movie', { ...base, sort_by: 'popularity.desc', page: 1 });
   const pages = Math.min(first.total_pages || 1, 15);
   const extra = [2, 2 + Math.floor(Math.random() * Math.max(1, pages - 2))].filter((p, i, a) => p <= pages && a.indexOf(p) === i);
   const more = await Promise.all([
     ...extra.map(page => tmdb('/discover/movie', { ...base, sort_by: 'popularity.desc', page })),
-    tmdb('/discover/movie', { ...base, sort_by: 'vote_average.desc', 'vote_count.gte': mood.vc?.[1] ? base['vote_count.gte'] : Math.max(base['vote_count.gte'], 1500), page: 1 })
+    tmdb('/discover/movie', { ...base, sort_by: 'vote_average.desc', 'vote_count.gte': mood.vc?.[1] ? base['vote_count.gte'] : Math.max(base['vote_count.gte'], mood.co ? 200 : 1500), page: 1 })
   ]);
   return [first, ...more].flatMap(r => r.results || []).map(x => ({
-    id: x.id, t: x.title, y: yearOf(x.release_date), g: x.genre_ids || [], v: x.vote_average, vc: x.vote_count, po: x.poster_path, src: 'discover'
+    id: x.id, t: x.title, y: yearOf(x.release_date), g: x.genre_ids || [], v: x.vote_average, vc: x.vote_count, po: x.poster_path, src: 'discover', ind: !!mood.co
   }));
 }
 
@@ -230,12 +231,24 @@ async function pick() {
       }
       if (f.src.discover) for (const c of await discover(f, prov)) if (!C.isSeen(c, pr)) add(c);
     }
+    const mood = C.MOODS.find(m => m.id === f.mood) || C.MOODS[0];
+    const seeds = mood.co ? await seedInfo() : null;
+    if (seeds && f.seen !== 'seen') for (const c of seeds.cands) if (!C.isSeen(c, pr)) add({ ...c });
+    // Extra pull in the indie mood: films by the seed directors, or similar to the seed films.
+    const bonus = (c, s) => {
+      if (!seeds) return s;
+      let b = c.ind ? 0.12 : 0;
+      if (c.vc > 2500) b -= Math.min(0.25, (c.vc - 2500) / 15000); // bigger hits drift down
+      if (seeds.recs[c.id]) b += 0.12;
+      if ((c.d || []).some(d => seeds.dirs[d])) b += 0.18;
+      return { ...s, total: s.total + b, seed: seeds.recs[c.id], seedDir: (c.d || []).find(d => seeds.dirs[d]) };
+    };
     if (!pool.size) throw new Error('Nothing fits those filters. Try a wider year range or another mood.');
 
     // Rough score, then fetch full details and UK availability for the best 45.
-    let ranked = [...pool.values()].map(c => ({ c, s: C.score(c, pr) }))
+    let ranked = [...pool.values()].map(c => ({ c, s: bonus(c, C.score(c, pr)) }))
       .filter(x => !shown.has(x.c.id) || pool.size < 10)
-      .sort((a, b) => b.s.total - a.s.total).slice(0, 45);
+      .sort((a, b) => b.s.total - a.s.total).slice(0, mood.co ? 60 : 45);
     status.textContent = 'Checking what is streaming…';
     const full = await runPool(ranked.map(x => x.c.id), 8, candDetails);
     trimCache();
@@ -244,7 +257,7 @@ async function pick() {
       .filter(d => f.seen !== 'unseen' || !C.isSeen(d, pr))
       .map(d => ({ ...d, src: pool.get(d.id).src }))
       .filter(d => C.fits(d, f))
-      .map(d => ({ c: d, s: C.score(d, pr) }))
+      .map(d => ({ c: d, s: bonus(d, C.score(d, pr)) }))
       .sort((a, b) => b.s.total - a.s.total);
     if (!ranked.length) throw new Error('Nothing that fits is on your services right now. Try ticking another service or a different mood.');
     const picks = C.weightedPick(ranked, 5);
@@ -259,6 +272,26 @@ async function pick() {
   }
 }
 
+// Directors and similar films for the indie seed films, cached for a week.
+async function seedInfo() {
+  const cached = store.get('seeds', null);
+  if (cached && Date.now() - cached.at < 7 * DAY) return cached;
+  const out = { at: Date.now(), dirs: {}, recs: {}, cands: [] };
+  for (const id of C.INDIE_SEEDS) {
+    try {
+      const d = await tmdb('/movie/' + id, { append_to_response: 'credits,recommendations,similar' });
+      for (const x of (d.credits?.crew || []).filter(x => x.job === 'Director')) { out.dirs[x.id] = x.name; names[x.id] = x.name; }
+      for (const x of [...(d.recommendations?.results || []), ...(d.similar?.results || []).slice(0, 10)]) {
+        if (x.adult || out.recs[x.id]) continue;
+        out.recs[x.id] = d.title;
+        out.cands.push({ id: x.id, t: x.title, y: yearOf(x.release_date), g: x.genre_ids || [], v: x.vote_average, vc: x.vote_count, po: x.poster_path, src: 'similar' });
+      }
+    } catch (e) { console.warn(e); }
+  }
+  store.set('seeds', out); store.set('names', names);
+  return out;
+}
+
 // ---------- reasons ----------
 function stars(r) { return '★'.repeat(Math.floor(r)) + (r % 1 ? '½' : ''); }
 function reason(c, s) {
@@ -266,6 +299,8 @@ function reason(c, s) {
   const src = pr.RS[c.id] && lib.find(x => x.id === pr.RS[c.id][0]);
   if (c.src === 'rewatch') { const x = lib.find(l => l.id === c.id); return x?.rating ? `A rewatch. You gave it ${stars(x.rating)}` : 'A rewatch of one you loved'; }
   if (c.src === 'watchlist') return 'Straight off your watchlist';
+  if (s.seedDir) return `From ${names[s.seedDir] || 'a director'}, one of your indie favourites`;
+  if (s.seed) return `Because you like ${s.seed}`;
   if (src && s.rf >= 0.03) return `Because you ${src.rating >= 3.5 ? 'gave ' + src.name + ' ' + stars(src.rating) : src.liked ? 'loved ' + src.name : 'watched ' + src.name}`;
   if (s.pTop && s.pf > 0.25) return `${names[s.pTop] || 'Someone you like'} is in ${pr.PC[s.pTop]} films you've logged`;
   const g = (c.g || []).slice().sort((a, b) => (pr.G[b] || 0) - (pr.G[a] || 0))[0];
